@@ -1,0 +1,37 @@
+# GitHub認証情報の表示を禁止し、参照コマンドを承認フローに通す。
+
+prefix_rule(
+    pattern = ["gh", "auth", "token"],
+    decision = "forbidden",
+    match = ["gh auth token"],
+)
+
+prefix_rule(
+    pattern = ["gh", "auth", "status"],
+    decision = "forbidden",
+    match = ["gh auth status"],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "view"],
+    decision = "prompt",
+    match = ["gh pr view"],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "list"],
+    decision = "prompt",
+    match = ["gh pr list"],
+)
+
+prefix_rule(
+    pattern = ["gh", "issue", "view"],
+    decision = "prompt",
+    match = ["gh issue view"],
+)
+
+prefix_rule(
+    pattern = ["gh", "issue", "list"],
+    decision = "prompt",
+    match = ["gh issue list"],
+)

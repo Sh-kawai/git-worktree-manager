@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
+  },
+  "permissions": {
+    "defaultMode": "default",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git switch *)",
+      "Read(~/.agents/skills/**)",
+      "Read(~/.ai-session-search/skills/ai-session-search/**)",
+      "Read(~/.codex/skills/**)",
+      "Read(~/.codex/AGENTS.md)",
+      "Read(~/.codex/templates/**)",
+      "Read(~/.claude/skills/**)",
+      "Read(~/.gitconfig)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git reset *)",
+      "Bash(git checkout -- *)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Bash(git branch -d *)",
+      "Bash(git branch -D *)",
+      "Bash(git worktree remove *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr merge *)",
+      "Bash(rm *)",
+      "Edit(/.codex/**)",
+      "Edit(/.claude/**)",
+      "Edit(/.agents/**)",
+      "Edit(/AGENTS.md)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/_shared/**)",
+      "Edit(/git-worktree/main/**)",
+      "Edit(/git-worktree/develop/**)",
+      "Bash(git rebase *)",
+      "Bash(git merge *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.development)",
+      "Read(**/.env.development.local)",
+      "Read(**/.env.test)",
+      "Read(**/.env.test.local)",
+      "Read(**/.env.production)",
+      "Read(**/.env.production.local)",
+      "Read(**/.env.check-api-deploy)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*_rsa)",
+      "Read(**/*_ed25519)",
+      "Read(**/.npmrc)",
+      "Read(**/.pypirc)",
+      "Read(**/.netrc)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.netrc)",
+      "Read(~/.docker/**)",
+      "Read(~/.kube/**)",
+      "Read(~/Library/Keychains/**)",
+      "Edit(**/*.key)",
+      "Edit(**/*.pem)",
+      "Edit(**/*_ed25519)",
+      "Edit(**/*_rsa)",
+      "Edit(**/.env)",
+      "Read(**/.env.*.local)",
+      "Edit(**/.env.*.local)",
+      "Edit(**/.env.development)",
+      "Edit(**/.env.development.local)",
+      "Edit(**/.env.local)",
+      "Edit(**/.env.production)",
+      "Edit(**/.env.production.local)",
+      "Edit(**/.env.test)",
+      "Edit(**/.env.test.local)",
+      "Edit(**/.netrc)",
+      "Edit(**/.npmrc)",
+      "Edit(**/.pypirc)",
+      "Read(/git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json)",
+      "Edit(/git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json)",
+      "Read(~/.aws)",
+      "Edit(~/.aws)",
+      "Read(~/.azure)",
+      "Edit(~/.azure)",
+      "Read(~/.config/gcloud)",
+      "Edit(~/.config/gcloud)",
+      "Read(~/.config/gh)",
+      "Edit(~/.config/gh)",
+      "Read(~/.docker)",
+      "Edit(~/.docker)",
+      "Edit(~/.git-credentials)",
+      "Read(~/.kube)",
+      "Edit(~/.kube)",
+      "Edit(~/.netrc)",
+      "Read(~/.ssh)",
+      "Edit(~/.ssh)",
+      "Read(~/Library/Keychains)",
+      "Edit(~/Library/Keychains)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)",
+      "Bash(gh auth token *)",
+      "Bash(gh auth status *)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": true,
+    "filesystem": {
+      "allowWrite": [
+        "~/.cache/uv",
+        "~/.cache/fontconfig"
+      ],
+      "denyWrite": [
+        ".codex",
+        ".claude",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "_shared",
+        "git-worktree/develop",
+        "git-worktree/main"
+      ],
+      "denyRead": [
+        "~/.ssh",
+        "~/.aws",
+        "~/.azure",
+        "~/.config/gcloud",
+        "~/.git-credentials",
+        "~/.netrc",
+        "~/.docker",
+        "~/.kube",
+        "~/Library/Keychains",
+        "git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json",
+        "~/.config/gh"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com"
+      ]
+    },
+    "credentials": {
+      "envVars": [
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "mode": "deny"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "mode": "deny"
+        },
+        {
+          "name": "CODEX_API_KEY",
+          "mode": "deny"
+        },
+        {
+          "name": "BACKLOG_API_KEY",
+          "mode": "deny"
+        },
+        {
+          "name": "BRIDGE_SECRET",
+          "mode": "deny"
+        },
+        {
+          "name": "GH_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "GITHUB_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "GOOGLE_APPLICATION_CREDENTIALS",
+          "mode": "deny"
+        },
+        {
+          "name": "NPM_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "DATABASE_URL",
+          "mode": "deny"
+        },
+        {
+          "name": "POSTGRES_URL",
+          "mode": "deny"
+        },
+        {
+          "name": "REDIS_URL",
+          "mode": "deny"
+        },
+        {
+          "name": "SSH_AUTH_SOCK",
+          "mode": "deny"
+        }
+      ]
+    },
+    "excludedCommands": [
+      "gh pr view *",
+      "gh pr list *",
+      "gh issue view *",
+      "gh issue list *"
+    ]
+  }
+}

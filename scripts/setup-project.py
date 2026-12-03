@@ -2,23 +2,29 @@
 """運用セットを選択して生成する。Python 3.11以降、外部依存不要。
 
 実行例: python3 scripts/setup-project.py --policy autonomous
+差分確認: python3 scripts/setup-project.py --policy autonomous --diff
 適用例: python3 scripts/setup-project.py --policy autonomous --apply
 サイトへの適用: 上記に --worktree git-worktree/feat-example を追加する。
 引数なしではローカルの選択を使い、未選択ならstrict。既定は確認だけ。
 選択は.project-policy.toml、生成履歴は.codex/template-state.jsonへ保存する。
+権限設定はCodex用の.codex/config.tomlとClaude Code用の.claude/settings.jsonを生成する。
+独自編集時は現在から切り替え先への差分を示して停止する。自動統合はしない。
+過去の本文は保存していないため、個別編集とテンプレート変更を分離はしない。
 
 案件固有の既存設定を保持する場合:
 python3 scripts/setup-project.py --policy strict --preserve-config --apply
-この選択は生成履歴に保存され、以後もconfig.tomlは更新しない。
-設定は手動管理となり、テンプレートの更新は反映しない。
+この選択は生成履歴に保存され、以後もconfig.toml・settings.jsonは更新しない。
+両方の設定は手動管理となり、テンプレートの更新は反映しない。
 設定との不整合を避けるため、自律運用への切り替えは拒否する。
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +32,8 @@ import tempfile
 import tomllib
 
 POLICIES = ('strict', 'autonomous')
+# 権限設定の生成物。--preserve-config ではすべて手動管理にする。
+CONFIG_OUTPUTS = ('.codex/config.toml', '.claude/settings.json')
 
 
 def digest(content: bytes) -> str:
@@ -89,9 +97,13 @@ def render(root: Path, policy: str, worktrees: list[str]) -> dict[str, bytes]:
     config_source = f'.codex/templates/{policy}/config.toml.template'
     config = safe_path(root, config_source).read_bytes()
     tomllib.loads(config.decode())
+    claude_source = f'.codex/templates/{policy}/claude-settings.json.template'
+    claude_settings = safe_path(root, claude_source).read_bytes()
+    json.loads(claude_settings.decode())
     policy_text = safe_path(root, f'.codex/templates/{policy}/policy.md').read_bytes()
     workflow = safe_path(root, '.codex/templates/common/workflow.md').read_bytes()
-    outputs = {'.codex/config.toml': config, '.codex/guides/project-policy.md': policy_text,
+    outputs = {'.codex/config.toml': config, '.claude/settings.json': claude_settings,
+               '.codex/guides/project-policy.md': policy_text,
                '.codex/guides/project-workflow.md': workflow}
     for relative in worktrees:
         site = worktree_path(root, relative)
@@ -102,9 +114,60 @@ def render(root: Path, policy: str, worktrees: list[str]) -> dict[str, bytes]:
     return outputs
 
 
-def check_outputs(root: Path, outputs: dict[str, bytes], state: dict) -> list[str]:
-    """すべての上書き対象を先に確認し、手編集や未管理ファイルを保護する。"""
+def redact_configuration(content: bytes, relative: str) -> str:
+    """設定中の認証値と環境変数値を伏せ、解析不能な設定は出力しない。"""
+    text = content.decode('utf-8')
+    if relative not in CONFIG_OUTPUTS or not content:
+        return text
+    try:
+        parsed = json.loads(text) if relative.endswith('.json') else tomllib.loads(text)
+    except (ValueError, tomllib.TOMLDecodeError):
+        return '[設定を解析できないため内容の表示を省略]\n'
+    sensitive_values = []
+
+    def collect_values(node, sensitive=False):
+        """秘密情報に相当する項目の値を再帰的に集める。"""
+        if isinstance(node, dict):
+            for key, child in node.items():
+                protected = sensitive or bool(re.search(
+                    r'(^|[_-])(api[_-]?key|secret|token|password|authorization)([_-]|$)'
+                    r'|^(key|apiKey|accessToken|refreshToken|clientSecret|privateKey)$',
+                    key, re.IGNORECASE)) or key in ('env', 'env_vars')
+                collect_values(child, protected)
+        elif isinstance(node, list):
+            for child in node:
+                collect_values(child, sensitive)
+        elif sensitive and isinstance(node, str) and node:
+            sensitive_values.append(node)
+
+    collect_values(parsed)
+    for secret in sorted(set(sensitive_values), key=len, reverse=True):
+        for spelling in (json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], secret):
+            text = text.replace(spelling, '<REDACTED>')
+    return text
+
+
+def display_differences(root: Path, outputs: dict[str, bytes]) -> None:
+    """現在から切り替え先への差分を表示する。履歴との差分とは区別する。"""
+    print('差分: 現在 → 切り替え先（個別編集とテンプレート変更の両方を含みます）')
+    for relative, proposed in outputs.items():
+        path = safe_path(root, relative)
+        current = path.read_bytes() if path.exists() else b''
+        if current == proposed:
+            continue
+        difference = ''.join(difflib.unified_diff(
+            redact_configuration(current, relative).splitlines(keepends=True),
+            redact_configuration(proposed, relative).splitlines(keepends=True),
+            fromfile=f'現在/{relative}', tofile=f'切り替え先/{relative}',
+        ))
+        print(difference or f'{relative}: 内容に差分があります（伏せ字・表示省略部分を含む）', end='\n')
+
+
+def check_outputs(root: Path, outputs: dict[str, bytes], state: dict,
+                  show_diff: bool = False) -> list[str]:
+    """全対象を確認し、独自編集があれば差分を示して一括適用を止める。"""
     changes = []
+    conflicts = []
     for relative, content in outputs.items():
         path = safe_path(root, relative)
         if path.exists():
@@ -113,10 +176,14 @@ def check_outputs(root: Path, outputs: dict[str, bytes], state: dict) -> list[st
             current = path.read_bytes()
             previous = state['files'].get(relative)
             if current != content and (previous is None or digest(current) != previous):
-                raise ValueError(f'独自編集を保護するため全体の適用を停止しました: {relative}')
+                conflicts.append(relative)
             if current == content:
                 continue
         changes.append(relative)
+    if conflicts or show_diff:
+        display_differences(root, outputs)
+    if conflicts:
+        raise ValueError('独自編集を保護するため全体の適用を停止しました: ' + ', '.join(conflicts))
     return changes
 
 
@@ -163,6 +230,7 @@ def main() -> int:
     parser.add_argument('--worktree', action='append', default=[],
                         help='方針を適用するgit-worktree直下の相対パス。複数指定可能')
     parser.add_argument('--apply', action='store_true', help='確認済みの生成内容を適用する')
+    parser.add_argument('--diff', action='store_true', help='現在から切り替え先への差分を表示する')
     parser.add_argument('--preserve-config', action='store_true',
                         help='既存設定を生成対象から外して保持する（厳格運用のみ、選択を保存）')
     args = parser.parse_args()
@@ -183,12 +251,13 @@ def main() -> int:
         worktrees = sorted(set(retained + args.worktree))
         outputs = render(root, policy, worktrees)
         if preserve_config:
-            outputs.pop('.codex/config.toml')
-        changes = check_outputs(root, outputs, state)
+            for relative in CONFIG_OUTPUTS:
+                outputs.pop(relative)
+        changes = check_outputs(root, outputs, state, show_diff=args.diff)
         excludes = exclude_plan(root, worktrees)
         print(f'運用方針: {policy}')
         if preserve_config:
-            print('既存設定を保持: .codex/config.toml（設定の更新は手動管理）')
+            print('既存設定を保持: .codex/config.toml・.claude/settings.json（設定の更新は手動管理）')
         for relative in changes:
             print(f'生成・更新: {relative}')
         if not args.apply:
@@ -223,7 +292,7 @@ def main() -> int:
                 else:
                     atomic_write(path, previous)
             raise
-        print('適用完了。Codexの権限は新しいチャットで読み込み・実動作を確認してください。')
+        print('適用完了。権限は新しいCodexチャット・Claude Codeセッションで読み込み・実動作を確認してください。')
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f'error: {exc}', file=sys.stderr)

@@ -57,6 +57,60 @@ class SetupProjectTests(unittest.TestCase):
         self.run_setup('--policy', 'strict', '--apply')
         self.assertIn('strict', self.run_setup().stdout)
 
+    def test_claude_policy_switch_and_local_edit_protection(self):
+        """両ツールの方針を揃え、Claude側の独自編集も保護する。"""
+        self.run_setup('--policy', 'autonomous', '--apply')
+        settings = self.root / '.claude/settings.json'
+        configuration = json.loads(settings.read_text())
+        self.assertEqual(configuration['permissions']['defaultMode'], 'default')
+        self.assertTrue(configuration['sandbox']['enabled'])
+        self.assertTrue(configuration['sandbox']['autoAllowBashIfSandboxed'])
+        self.assertEqual(configuration['permissions']['disableBypassPermissionsMode'], 'disable')
+        self.assertIn('Read(/git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json)',
+                      configuration['permissions']['deny'])
+        self.run_setup('--policy', 'strict', '--apply')
+        self.assertEqual(json.loads(settings.read_text())['permissions']['defaultMode'], 'default')
+        settings.write_text('{"permissions": {"defaultMode": "plan"}}')
+        before = (self.root / '.codex/config.toml').read_bytes()
+        self.run_setup('--policy', 'autonomous', '--apply', expected=1)
+        self.assertEqual((self.root / '.codex/config.toml').read_bytes(), before)
+
+    def test_claude_templates_preserve_calendar_protection(self):
+        """両方針でOAuth・認証情報・環境変数と基準worktreeの保護を確認する。"""
+        for policy in ('strict', 'autonomous'):
+            templates = self.root / '.codex/templates' / policy
+            config = tomllib.loads((templates / 'config.toml.template').read_text())
+            claude = json.loads((templates / 'claude-settings.json.template').read_text())
+            self.assertEqual(claude['permissions']['defaultMode'], 'default')
+            self.assertEqual(claude['permissions']['disableBypassPermissionsMode'], 'disable')
+            path = 'git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json'
+            self.assertIn(f'Read(/{path})', claude['permissions']['deny'])
+            self.assertIn(path, claude['sandbox']['filesystem']['denyRead'])
+            self.assertIn('Read(~/.git-credentials)', claude['permissions']['deny'])
+            self.assertIn('git-worktree/main', claude['sandbox']['filesystem']['denyWrite'])
+            required = {name for name in config['shell_environment_policy']['exclude'] if '*' not in name}
+            actual = {rule['name'] for rule in claude['sandbox']['credentials']['envVars'] if rule['mode'] == 'deny'}
+            self.assertLessEqual(required, actual)
+
+    def test_github_references_keep_credentials_protected(self):
+        """方針切替後も参照コマンドだけが例外になり、認証情報の保護が残る。"""
+        commands = ('gh pr view', 'gh pr list', 'gh issue view', 'gh issue list')
+        for policy in ('strict', 'autonomous'):
+            self.run_setup('--policy', policy, '--apply')
+            claude = json.loads((self.root / '.claude/settings.json').read_text())
+            permissions = claude['permissions']
+            for rule in ('Read(~/.config/gh/**)', 'Edit(~/.config/gh/**)',
+                         'Bash(gh auth token *)', 'Bash(gh auth status *)'):
+                self.assertIn(rule, permissions['deny'])
+            self.assertIn('~/.config/gh', claude['sandbox']['filesystem']['denyRead'])
+            self.assertEqual(set(claude['sandbox']['excludedCommands']),
+                             {command + ' *' for command in commands})
+            for command in commands:
+                self.assertIn(f'Bash({command} *)', permissions['ask'])
+            self.assertNotIn('Bash(gh *)', permissions['allow'])
+            codex = tomllib.loads((self.root / '.codex/config.toml').read_text())
+            self.assertEqual(codex['permissions']['worktree-parent']['filesystem']['~/.config/gh'], 'deny')
+
     def test_local_edit_blocks_every_output_and_selection_change(self):
         """生成物の手編集があれば、設定や選択だけを先に切り替えない。"""
         self.run_setup('--apply')
@@ -67,6 +121,65 @@ class SetupProjectTests(unittest.TestCase):
         self.assertEqual((self.root / '.codex/config.toml').read_bytes(), before)
         self.assertEqual(target.read_text(), '手編集')
         self.assertIn('strict', (self.root / '.project-policy.toml').read_text())
+
+    def test_diff_preview_shows_direction_without_writing(self):
+        """通常の切替差分を表示するだけでは設定や選択を変更しない。"""
+        self.run_setup('--apply')
+        config = self.root / '.codex/config.toml'
+        before = config.read_bytes()
+        selection = (self.root / '.project-policy.toml').read_bytes()
+        result = self.run_setup('--policy', 'autonomous', '--diff')
+        self.assertIn('--- 現在/.codex/config.toml', result.stdout)
+        self.assertIn('+++ 切り替え先/.codex/config.toml', result.stdout)
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual((self.root / '.project-policy.toml').read_bytes(), selection)
+
+    def test_all_local_edits_are_shown_and_apply_stops(self):
+        """複数ファイルの独自編集を表示し、--applyでも一切上書きしない。"""
+        self.run_setup('--apply')
+        config = self.root / '.codex/config.toml'
+        config.write_text(config.read_text() + '\n# 個別設定\n')
+        claude = self.root / '.claude/settings.json'
+        settings = json.loads(claude.read_text())
+        settings['model'] = 'local-model'
+        claude.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + '\n')
+        before = {name: (self.root / name).read_bytes() for name in (
+            '.codex/config.toml', '.claude/settings.json',
+            '.project-policy.toml', '.codex/template-state.json')}
+        result = self.run_setup('--policy', 'autonomous', '--apply', expected=1)
+        self.assertIn('-# 個別設定', result.stdout)
+        self.assertIn('local-model', result.stdout)
+        self.assertIn('.codex/config.toml, .claude/settings.json', result.stderr)
+        for name, content in before.items():
+            self.assertEqual((self.root / name).read_bytes(), content)
+
+    def test_whitespace_edit_and_unknown_config_are_reported(self):
+        """空白1文字でも停止し、履歴のない設定も比較対象として表示する。"""
+        self.run_setup('--apply')
+        config = self.root / '.codex/config.toml'
+        config.write_bytes(config.read_bytes() + b' ')
+        result = self.run_setup(expected=1)
+        self.assertIn('現在/.codex/config.toml', result.stdout)
+        config.write_text('model = "individual"\n')
+        (self.root / '.codex/template-state.json').unlink()
+        result = self.run_setup(expected=1)
+        self.assertIn('-model = "individual"', result.stdout)
+
+    def test_diff_redacts_tokens_and_unparseable_settings(self):
+        """差分には認証値・環境変数値や解析不能な設定の本文を出さない。"""
+        self.run_setup('--apply')
+        config = self.root / '.codex/config.toml'
+        config.write_text(config.read_text() + '\n[env]\nCUSTOM = "fixture-private-env"\n')
+        claude = self.root / '.claude/settings.json'
+        claude.write_text('{"apiKey": "fixture-private-key"}\n')
+        result = self.run_setup(expected=1)
+        self.assertNotIn('fixture-private-env', result.stdout + result.stderr)
+        self.assertNotIn('fixture-private-key', result.stdout + result.stderr)
+        self.assertIn('<REDACTED>', result.stdout)
+        claude.write_text('invalid fixture-private-key')
+        result = self.run_setup(expected=1)
+        self.assertNotIn('fixture-private-key', result.stdout + result.stderr)
+        self.assertIn('解析できない', result.stdout)
 
     def test_unknown_config_and_symlink_are_not_overwritten(self):
         """既存の独自設定と、別ファイルを指す出力先リンクを保護する。"""

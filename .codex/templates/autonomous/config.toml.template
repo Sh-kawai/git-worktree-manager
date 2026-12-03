@@ -52,7 +52,7 @@ enabled = true
 "~/.aws" = "deny"
 "~/.azure" = "deny"
 "~/.config/gcloud" = "deny"
-"~/.config/gh" = "read"
+"~/.config/gh" = "deny"
 
 "~/.git-credentials" = "deny"
 "~/.netrc" = "deny"
@@ -97,6 +97,9 @@ glob_scan_max_depth = 8
 "**/.npmrc" = "deny"
 "**/.pypirc" = "deny"
 "**/.netrc" = "deny"
+
+"**/.env.*.local" = "deny"
+"git-worktree/feat-mvp-readonly-sync/.local/google-oauth-client.json" = "deny"
 
 [permissions.worktree-parent.network]
 enabled = true

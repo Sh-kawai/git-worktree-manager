@@ -62,3 +62,9 @@ __pycache__/
 
 .codex/guides/project-policy.md
 .codex/guides/project-workflow.md
+
+# 自動生成した個人用設定と初回移行の退避。
+.codex/config.before-autonomous.toml
+
+# 運用セット更新の復旧用退避。
+/.policy-migration-backup-v2/
